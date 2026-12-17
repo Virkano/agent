@@ -131,7 +131,7 @@ VOLUME /opt/jb-agent
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
     CMD curl -fsS \
       -H "Host: ${JB_HEALTHCHECK_HOST:-localhost}" \
-      -H "X-Forwarded-Proto: https" \
+      -H "X-Forwarded-Proto: ${JB_PUBLIC_SCHEME:-https}" \
       http://127.0.0.1:8080/healthz || exit 1
 
 ENTRYPOINT ["/usr/local/bin/start-app.sh"]

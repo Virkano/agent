@@ -44,6 +44,15 @@ model_info_embedding_list = [
               ModelTypeConst.EMBEDDING, open_ai_embedding_credential,
               DockerAIEmbeddingModel),
 ]
+model_info_stt_list = [
+    ModelInfo(
+        'sensevoice',
+        _('SenseVoiceSmall speech recognition through an OpenAI-compatible private API.'),
+        ModelTypeConst.STT,
+        docker_ai_stt_model_credential,
+        DockerAISpeechToText,
+    ),
+]
 
 # model_info_image_list = [
 #     ModelInfo('gpt-4o', _('The latest GPT-4o, cheaper and faster than gpt-4-turbo, updated with DockerAI adjustments'),
@@ -75,6 +84,8 @@ model_info_manage = (
                   ))
     .append_model_info_list(model_info_embedding_list)
     .append_default_model_info(model_info_embedding_list[0])
+    .append_model_info_list(model_info_stt_list)
+    .append_default_model_info(model_info_stt_list[0])
     # .append_model_info_list(model_info_image_list)
     # .append_default_model_info(model_info_image_list[0])
     # .append_model_info_list(model_info_tti_list)

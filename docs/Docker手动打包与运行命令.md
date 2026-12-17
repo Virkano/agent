@@ -110,7 +110,7 @@ docker run -d \
   --restart unless-stopped \
   --add-host host.docker.internal:host-gateway \
   --env-file docker/.env \
-  -p 8080:8080 \
+  -p 8081:8080 \
   -v telecom-ai-agent-data:/opt/jb-agent \
   telecom-ai-agent:local
 ```
@@ -118,10 +118,10 @@ docker run -d \
 访问地址：
 
 ```text
-管理端：http://localhost:8080/admin/
-聊天端：http://localhost:8080/chat/
-健康检查：http://localhost:8080/healthz
-接口文档：http://localhost:8080/admin/api-doc/
+管理端：http://localhost:8081/admin/
+聊天端：http://localhost:8081/chat/
+健康检查：http://localhost:8081/healthz
+接口文档：http://localhost:8081/admin/api-doc/
 ```
 
 ## 6. 健康检查与验收

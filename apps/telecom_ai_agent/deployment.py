@@ -45,13 +45,18 @@ def deployment_settings(config, environ=None):
     if str(env.get("JB_DEBUG", "false")).strip().lower() not in {"false", "0", "no", "off"}:
         raise ImproperlyConfigured("JB_DEBUG must be false in production")
 
+    public_scheme = str(env.get("JB_PUBLIC_SCHEME", "https")).strip().lower()
+    if public_scheme not in {"http", "https"}:
+        raise ImproperlyConfigured("JB_PUBLIC_SCHEME must be http or https")
+    secure_transport = public_scheme == "https"
+
     return {
         "SECRET_KEY": secret_key,
         "ALLOWED_HOSTS": hosts,
         "DEBUG": False,
-        "SESSION_COOKIE_SECURE": True,
-        "CSRF_COOKIE_SECURE": True,
-        "SECURE_SSL_REDIRECT": True,
-        "SECURE_HSTS_SECONDS": 3600,
+        "SESSION_COOKIE_SECURE": secure_transport,
+        "CSRF_COOKIE_SECURE": secure_transport,
+        "SECURE_SSL_REDIRECT": secure_transport,
+        "SECURE_HSTS_SECONDS": 3600 if secure_transport else 0,
         "SECURE_CONTENT_TYPE_NOSNIFF": True,
     }

@@ -31,6 +31,10 @@ from django.utils.translation import gettext as _
 ollama_llm_model_credential = OllamaLLMModelCredential()
 model_info_list = [
     ModelInfo(
+        'qwen3:4b-instruct-2507-q4_K_M',
+        _('Qwen3 4B non-thinking instruction model for CPU-only private deployment.'),
+        ModelTypeConst.LLM, ollama_llm_model_credential, OllamaChatModel),
+    ModelInfo(
         'deepseek-r1:1.5b',
         '',
         ModelTypeConst.LLM, ollama_llm_model_credential, OllamaChatModel),
@@ -157,6 +161,10 @@ ollama_embedding_model_credential = OllamaEmbeddingModelCredential()
 ollama_image_model_credential = OllamaImageModelCredential()
 ollama_reranker_model_credential = OllamaReRankModelCredential()
 embedding_model_info = [
+    ModelInfo(
+        'bge-m3',
+        _('BGE-M3 multilingual embedding model for private knowledge retrieval.'),
+        ModelTypeConst.EMBEDDING, ollama_embedding_model_credential, OllamaEmbedding),
     ModelInfo(
         'nomic-embed-text',
         _('A high-performance open embedding model with a large token context window.'),

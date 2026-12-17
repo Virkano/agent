@@ -52,6 +52,18 @@ class DeploymentSettingsTests(unittest.TestCase):
         self.assertTrue(values["SECURE_SSL_REDIRECT"])
         self.assertGreater(values["SECURE_HSTS_SECONDS"], 0)
 
+    def test_production_can_explicitly_use_http_for_ip_only_rollout(self):
+        values = deployment_settings({}, {**self.production, "JB_PUBLIC_SCHEME": "http"})
+        self.assertFalse(values["DEBUG"])
+        self.assertFalse(values["SESSION_COOKIE_SECURE"])
+        self.assertFalse(values["CSRF_COOKIE_SECURE"])
+        self.assertFalse(values["SECURE_SSL_REDIRECT"])
+        self.assertEqual(values["SECURE_HSTS_SECONDS"], 0)
+
+    def test_production_rejects_unknown_public_scheme(self):
+        with self.assertRaisesRegex(ImproperlyConfigured, "JB_PUBLIC_SCHEME"):
+            deployment_settings({}, {**self.production, "JB_PUBLIC_SCHEME": "ftp"})
+
     def test_preflight_cli_passes_without_echoing_secrets(self):
         script = Path(__file__).resolve().parents[2] / "scripts" / "check-deployment-security.py"
         result = subprocess.run(

@@ -57,10 +57,17 @@ def main():
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
 
-    if is_production and not resolved["SESSION_COOKIE_SECURE"]:
-        print("FAIL: secure cookies are disabled", file=sys.stderr)
-        return 1
+    if is_production and env.get("JB_PUBLIC_SCHEME", "https").strip().lower() == "https":
+        if not resolved["SESSION_COOKIE_SECURE"]:
+            print("FAIL: secure cookies are disabled for HTTPS deployment", file=sys.stderr)
+            return 1
     print("PASS: Dockerfile and common config have no service password defaults; deployment settings gate passed")
+    if is_production and env.get("JB_PUBLIC_SCHEME", "https").strip().lower() == "http":
+        public_port = env.get("JB_APP_PORT", "8081").strip() or "8081"
+        print(
+            "WARN: production is using explicit HTTP mode; "
+            f"restrict host port {public_port} by source IP and migrate to HTTPS"
+        )
     if not is_production:
         print("INFO: local mode checked; use --production for the full production gate")
     return 0

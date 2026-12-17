@@ -12,6 +12,12 @@ from models_provider.constants.model_provider_constants import (
     get_visible_model_provider_keys,
 )
 from models_provider.views.provide import Provide
+from models_provider.impl.docker_ai_model_provider.docker_ai_model_provider import (
+    DockerModelProvider,
+)
+from models_provider.impl.ollama_model_provider.ollama_model_provider import (
+    OllamaModelProvider,
+)
 
 
 class ModelProviderVisibilityTests(SimpleTestCase):
@@ -70,3 +76,14 @@ class ModelProviderVisibilityTests(SimpleTestCase):
         self.assertTrue(provider_keys)
         self.assertTrue(provider_keys.issubset(VISIBLE_MODEL_PROVIDER_KEYS))
         self.assertNotIn('model_openai_provider', provider_keys)
+
+    def test_cpu_deployment_models_are_visible_in_private_catalogs(self):
+        docker_ai = DockerModelProvider()
+        ollama = OllamaModelProvider()
+
+        self.assertIn('sensevoice', {model['name'] for model in docker_ai.get_model_list('STT')})
+        self.assertIn(
+            'qwen3:4b-instruct-2507-q4_K_M',
+            {model['name'] for model in ollama.get_model_list('LLM')},
+        )
+        self.assertIn('bge-m3', {model['name'] for model in ollama.get_model_list('EMBEDDING')})

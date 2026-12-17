@@ -4738,3 +4738,283 @@ Django 测试默认创建测试数据库时发现同名测试库已存在，并�
 - 根因：Ollama 桌面应用及其后台服务的退出生命周期相互独立，普通应用退出或单次终止信号未能及时关闭后台服务。
 - 修复：重新读取 `11434` 当前监听 PID 与命令，仅在仍确认为 `ollama serve` 时升级为强制终止，并再次检查端口。
 - 验证：`11434` 与项目向量服务 `11636` 均已停止监听；PostgreSQL `5432`、Redis `6379` 和非项目的 CodeGeeX `11435` 仍正常监听。
+
+## ERR-333：并行启动两个前端时 pnpm 依赖安全检查拦截第二个进程
+
+- 日期：2026-11-03
+- 现象：管理端刚通过 `scripts/start-local.sh admin-ui` 启动时，紧接着启动 `chat-ui`；第二个 pnpm 进程执行依赖状态检查并以 `ERR_PNPM_IGNORED_BUILDS` 退出。
+- 根因：当前 Codex 运行时包装的 pnpm 会在执行脚本前检查/安装依赖，两个启动过程重叠时触发了被忽略构建脚本的安全策略；这不是项目源码或 Vite 配置错误。
+- 修复：不执行 `pnpm approve-builds` 或自动改锁文件；确认已有依赖产物后，在 `ui/` 目录直接使用现有 `node_modules/.bin/vite` 分别启动管理端和对话端。
+- 验证：直接使用现有 Vite 可执行文件后，管理端 `3000` 与对话端 `3001` 均正常监听，`/admin/login` 与 `/chat/` 均返回 200；管理端代理受保护接口返回预期 401。
+
+## ERR-334：服务刚监听时首个后端鉴权探针超时
+
+- 日期：2026-11-03
+- 现象：`8080` 已监听后立即串行请求 `/admin/api/user/current`，5 秒内未收到响应；命令因 `set -e` 在首个探针处中止，未继续执行前端与 Ollama 探针。
+- 根因：端口监听只能证明套接字已建立，不能证明 Django 启动后的初始化及首个业务请求已完成；同时把多个验收探针放进有先后中止语义的命令，使首个超时遮蔽了其他服务状态。
+- 修复：先检查后端运行会话日志，等待其明确就绪；随后将后端、前端代理、Ollama 和向量模型探针拆分或显式收集各自结果。
+- 验证：Django 完成首次 jieba 初始化后，正确路由 `/admin/api/user/profile` 直连和管理端代理均立即返回预期 401；管理端及对话端页面返回 200，Ollama 返回 2 个模型，本地向量模型真实调用返回 384 维非空向量。
+
+## ERR-335：远程只读巡检脚本与 JavaScript 模板插值冲突
+
+- 日期：2026-11-12
+- 现象：准备通过已登录 SSH 会话发送多段只读巡检命令时，Shell 中的 `${...}` 被外层 JavaScript 模板字符串解析，导致 `SyntaxError: Missing } in template expression`。
+- 根因：在 `functions.exec` 中用反引号模板字符串直接承载含 Shell 参数展开的长脚本，没有先消除两层插值语法冲突。
+- 修复：改用普通字符串数组逐行拼接，Shell 输出不再使用 `${...}` 写法；继续复用已登录 SSH 会话。
+- 验证：改用普通字符串数组后，巡检命令已在既有 SSH 会话执行并返回系统、CPU、内存、文件系统、Docker、端口和网络结果；磁盘字段兼容问题另见 ERR-336。
+
+## ERR-336：远程 CentOS 8 的 `lsblk` 不支持新版本列名
+
+- 日期：2026-11-12
+- 现象：远程巡检使用 `lsblk -o ... MOUNTPOINTS,ROTA,DISC-MAX`，服务器返回 `unknown column: MOUNTPOINTS,ROTA,DISC-MAX`，未取得 500GB 数据盘信息。
+- 根因：目标服务器 CentOS 8 自带的 util-linux/`lsblk` 版本不支持该组合中的新列名，不能按本机新版命令格式假设远端能力。
+- 修复：改用兼容列 `MOUNTPOINT`，并通过 `/proc/partitions`、`blkid`、`fdisk -l` 与 `findmnt` 交叉确认设备、文件系统和挂载状态。
+- 验证：兼容命令确认 `/dev/vdb` 为 500GiB 裸盘，当前没有分区、文件系统或挂载点；系统盘为 `/dev/vda1` 40GiB XFS。
+
+## ERR-337：迁移规模盘点时本地 Docker 守护进程未运行
+
+- 日期：2026-11-12
+- 现象：确认迁移现有业务数据后，尝试只读统计本地 PostgreSQL 数据库与 Large Object 规模；Docker 客户端无法连接守护进程，Django 连接 `127.0.0.1:5432` 被拒绝。
+- 根因：此前用户明确要求关闭本地前后端、模型服务，当前 Docker Desktop/守护进程也处于停止状态；未先验证容器与端口便执行了数据库统计。
+- 修复：不擅自重启本地 Docker；将迁移规模盘点放到正式迁移前，届时先按数据库诊断基线核对 Docker、端口、Django 实际连接与迁移状态，再执行纯计数和备份。
+- 验证：用户启动本地数据库后，按“Docker 容器 → 5432 端口 → Django 迁移 → 实际查询”顺序复核通过；源库约 68MiB，PostgreSQL 18.1、pgvector 0.8.5，13 个 Large Object，关键业务表计数已取得。
+
+## ERR-338：远程 Docker 配置写入误用宿主函数并发生多层引号冲突
+
+- 日期：2026-11-12
+- 现象：准备把 `daemon.json` 写入远程服务器时，编排脚本先调用了当前 V8 隔离环境不存在的 `btoa()`，随后把多行 JSON 嵌入 SSH 单引号命令又触发本地 zsh `parse error near '}'`；两次失败均发生在远端写入前。
+- 根因：没有按当前 `functions.exec` 运行时能力选择编码方式，并在已经出现插值问题后仍尝试一次性组合“生成内容、远程写入、启动与验证”。
+- 修复：停止组合调用，改为本地 `printf` 逐行生成固定 JSON，经 SSH 标准输入交给远端 `tee`；先用 `python3 -m json.tool` 独立校验，再单独启用 Docker。
+- 验证：远端 `/etc/docker/daemon.json` 校验通过，Docker 26.1.3 与 Compose 2.27.0 已启用，`docker info` 确认实际数据目录为 `/data/docker`。
+
+## ERR-339：FunASR 镜像被未约束的 Transformers 5.x 禁用 PyTorch
+
+- 日期：2026-11-12
+- 现象：CPU 版 FunASR 镜像能够构建，执行 `funasr-server --help` 时却提示 Transformers 要求 PyTorch 2.6 以上，并把已安装的 PyTorch 2.5.1+cpu 判定为不可用。
+- 根因：`funasr==1.4.14` 对 Transformers 没有设置上限，构建时解析到最新 5.x；只检查镜像构建退出码，没有提前覆盖运行时导入兼容性。
+- 修复：在语音镜像中显式约束 `transformers<5`，继续保留已验证的 CPU 版 PyTorch 2.5.1，并把服务命令启动检查纳入镜像验收。
+- 验证：重建镜像为 `linux/amd64`；容器内为 PyTorch 2.5.1+cpu、Transformers 4.57.6，`transformers.utils.is_torch_available()` 返回 `True`，`funasr-server --help` 不再输出 PyTorch 被禁用警告。模型服务与 `/v1/models` 留待模型缓存准备后继续验收。
+
+## ERR-340：并发拉取三个 Docker Hub amd64 镜像触发连接 EOF
+
+- 日期：2026-11-12
+- 现象：并发拉取 pgvector、Redis 和 Ollama 的 `linux/amd64` 镜像时，前两个在读取 manifest 阶段返回 `EOF`/`unexpected EOF`，Ollama 多个分层持续重试。
+- 根因：本机到 Docker Hub 的链路不稳定，并发拉取进一步增加了同一注册表连接压力；镜像标签和 amd64 manifest 此前已独立核验存在。
+- 修复：停止并发拉取，等待当前 Ollama 请求收口后，改为逐个重试并复用 Docker 已完成的分层；仍失败时再切换可信镜像代理或从服务器可访问源直接拉取。
+- 验证：改用 `m.daocloud.io/docker.io/...` 在服务器逐个拉取并重新标记为官方标签后，pgvector、Redis、Ollama 三个镜像均核验为 `linux/amd64`，镜像 ID 和体积可正常读取。
+
+## ERR-341：远程 Ollama 拉取完成后 SSH 输出会话未自动收口
+
+- 日期：2026-11-12
+- 现象：经 DaoCloud 代理拉取 Ollama 大镜像后，远端已无 `docker pull` 进程且镜像已注册为 5.1GB，但本地 SSH 工具会话仍持续等待且没有新输出。
+- 根因：长时间镜像流输出结束后 SSH/PTTY 会话状态未及时收口；镜像下载和注册本身没有失败。
+- 修复：先用独立只读命令核对远端进程和镜像 ID，确认拉取已完成后才终止空闲工具会话；不删除或重拉已完成镜像。
+- 验证：终止等待会话后，远端 `docker images` 可见 Ollama 镜像；随后重新打官方标签并用 `docker image inspect` 核对架构。
+
+## ERR-342：大镜像通过单次 SSH 管道上传时连接被重置
+
+- 日期：2026-11-12
+- 现象：`docker save | gzip | ssh tee` 上传主业务镜像时，远端文件增长到约 55MB 后停止，最终 SSH 返回 `Connection reset by peer` 和退出码 255，留下不完整压缩包。
+- 根因：公网 SSH 长流连接发生中断；单次标准输入管道不支持从已传字节处恢复，且在没有独立本地归档时无法先做完整性校验。
+- 修复：停止使用不可续传的单次管道；先在本地生成完整压缩归档并执行 `gzip -t`，再使用支持保留部分文件和续传校验的传输方式上传，服务器端再次校验后才 `docker load`。
+- 验证：主业务与 FunASR 归档续传完成后，本地/远端 SHA-256 一致且远端 `gzip -t` 通过；两个 `linux/amd64` 镜像均已成功导入服务器并启动容器。
+
+## ERR-343：macOS 自带旧版 rsync 不支持 `--append-verify`
+
+- 日期：2026-11-12
+- 现象：准备断点续传镜像归档时，`/usr/bin/rsync` 直接返回 `unrecognized option --append-verify`，未开始传输。
+- 根因：本机系统 rsync 版本较旧，只支持 `--append`，不能按新版 rsync 参数假设本机能力。
+- 修复：改用该版本支持的 `--partial --append` 保留并续传部分文件，同时保留 SSH keepalive；传输完成后强制比较本地与远端完整 SHA-256，并执行远端 `gzip -t`，不以 rsync 退出码单独判定归档可用。
+- 验证：主业务与 FunASR 归档上传完成后，本地/远端 SHA-256 一致且远端 gzip 校验通过，随后成功导入两个 amd64 镜像。
+
+## ERR-344：沿用旧版 PostgreSQL 数据卷路径导致 PG18 容器无权初始化
+
+- 日期：2026-11-12
+- 现象：服务器首次启动 pgvector/PostgreSQL 18 容器后持续重启，日志重复显示 `mkdir: cannot create directory '/var/lib/postgresql/data': Permission denied`；宿主目录和容器镜像本身均存在。
+- 根因：初步误判为 SELinux，但服务器 `getenforce` 实际为 `Disabled`。真正原因是 PostgreSQL 18 官方镜像已把持久化卷根目录改为 `/var/lib/postgresql`，默认 `PGDATA=/var/lib/postgresql/18/docker`；Compose 仍按旧版挂载 `/var/lib/postgresql/data` 并覆盖 PGDATA，宿主挂载根目录又为 root:root 750，入口脚本切换到 UID 999 后无法穿过该目录。
+- 修复：按 PostgreSQL 18 目录结构把 `/data/postgres` 挂到 `/var/lib/postgresql`，移除旧 PGDATA 覆盖，并将空宿主数据目录归属调整为 UID/GID 999；其他绑定卷保留 `:Z` 以兼容未来启用 SELinux 的同类服务器，但不能把它作为本次修复依据。
+- 验证：按新目录重建后 PostgreSQL 已在 `/data/postgres/18/docker` 完成初始化，宿主根目录为 999:999/700，容器健康状态为 `healthy`；业务备份恢复和 Large Object 核对继续单独执行。
+
+## ERR-345：远程日志分段标题误用以连字符开头的 printf 格式
+
+- 日期：2026-11-12
+- 现象：组合查看 FunASR 与 Ollama 日志时，`printf "--- ..."` 被远端 Bash 的 `printf` 当作选项，输出 `printf: --: invalid option`；服务检查本身仍继续完成。
+- 根因：把以 `-` 开头的文本直接作为格式参数，且组合命令没有为纯展示输出使用安全格式。
+- 修复：后续不再用噪声分隔标题；确需输出时统一使用 `printf '%s\n' '标题'`，业务状态通过独立命令和明确字段返回。
+- 验证：后续健康检查只输出 Compose 状态或服务日志本身，不再出现该格式错误。
+
+## ERR-346：容器内登录 Shell 覆盖镜像虚拟环境 PATH
+
+- 日期：2026-11-12
+- 现象：业务容器已正常运行，但通过 `docker exec ... sh -lc "python apps/manage.py ..."` 执行迁移漂移检查时返回 `ModuleNotFoundError: No module named 'django'`。
+- 根因：镜像把 `/opt/venv/bin` 写入容器环境的 `PATH`，而 `sh -l` 作为登录 Shell 重新初始化了 PATH，使 `python` 命中了系统解释器而不是镜像虚拟环境。
+- 修复：容器运维命令显式调用 `/opt/venv/bin/python`，避免依赖登录 Shell 对 PATH 的继承行为。
+- 验证：使用 `/opt/venv/bin/python` 重新执行 `makemigrations --check --dry-run --verbosity 2`，退出码为 0 且返回 `No changes detected`。
+
+## ERR-347：用过小输出上限验收推理模型得到空正文
+
+- 日期：2026-11-12
+- 现象：迁移后的 `deepseek-r1:1.5b` 已补齐，但首次通过真实 Django 模型绑定调用时把 `num_predict` 限为 24，LangChain 返回的正文为空，验收脚本判定失败。
+- 根因：DeepSeek R1 会先产生推理内容，24 个输出 token 不足以走到最终正文；这不能据此判定 Ollama、容器网络或模型绑定不可用。
+- 修复：将真实生成探针的输出上限提高到 256，仍要求最终 `content` 非空，不以仅有推理内容视为通过。
+- 验证：256 token 仍不足；提高到 512 后真实 Django 模型绑定在约 26 秒内返回 6 个字符的非空最终正文，`done_reason=stop`、`eval_count=372`。这说明网络与绑定正常，同时确认该推理模型在 CPU 上会把大量预算用于思考。
+
+## ERR-348：首个公网 HTTP 探针收到空响应并中止后续端口检查
+
+- 日期：2026-11-12
+- 现象：容器与本机健康检查均已通过，但从开发机访问 `http://203.205.95.98:8080/healthz` 得到 `curl: (52) Empty reply from server`；组合命令因 `set -e` 在首个探针处停止。
+- 根因：分层检查确认容器、服务器本机监听、Docker 端口转发和本机 HTTP 均正常，firewalld 未运行且 INPUT/DOCKER-USER 未拦截。Chrome 的首个 503 确实经过了本机 `127.0.0.1:1082` 代理，但手机流量和三个外部探测点同样超时，服务器同步抓包仍为 0。2026-11-12 首次查看实例详情时弹性 IP 列表为空；2026-11-13 再次查看时，控制台已显示 `203.205.95.98` 绑定到 `10.0.0.3（主网卡）`、状态为已绑定、带宽 10M，因此不能继续把故障归因为未绑定 EIP。当前剩余故障点位于 EIP 上游的云防火墙、公网访问控制或运营商侧策略。
+- 修复：将内外网探针与端口检查拆开执行，保留每一层的状态码和监听证据；绑定状态确认后继续核对云防火墙/EIP 访问控制，必要时向云平台提交公网 8080 未转发的工单。
+- 验证：服务器本机 `/healthz`、`/admin/login`、`/chat/` 均返回 200，Compose 仅映射 `8080:8080`，五个容器全部 healthy；安全组 8080 规则与 EIP 均已关联目标实例，但三个新的外部节点仍超时，服务器同步抓包未形成完整 8080 入站连接。
+
+## ERR-349：联网工具不接受原始 HTTP IP 地址作为 open 引用
+
+- 日期：2026-11-12
+- 现象：尝试用独立联网工具直接打开 `http://<服务器IP>:8080/healthz` 和登录页时，工具返回 `invalid ref_id argument`，无法作为第三方公网探针。
+- 根因：该工具的 `open` 参数只接受已解析的搜索引用或受支持 URL，当前不支持这个原始 HTTP IP/非标准端口目标。
+- 修复：不重复猜测 URL 格式；公网链路改用用户真实浏览器、服务器同步抓包与另一条不经过本机代理的网络交叉验证。
+- 验证：Chrome 请求返回本机代理 503，服务器抓包为 0，已定位到本机代理层；关闭代理或增加 DIRECT 规则后的复测仍待完成。
+
+## ERR-350：远程容器内探针沿用了镜像名而非 Compose 容器名
+
+- 日期：2026-11-13
+- 现象：宿主机健康探针返回 200 后，`docker inspect telecom-ai-agent` 返回 `No such object`，导致后续容器内探针未执行。
+- 根因：把业务镜像名/旧约定误当成当前 Compose 生成的容器名；服务器实际容器名为 `telecom-ai-platform-app-1`。
+- 修复：后续先从 `docker ps --format '{{.Names}}'` 读取真实运行容器名，再执行 inspect、日志和容器内探针，不根据镜像标签猜容器名。
+- 验证：使用真实容器名后确认容器 `running/healthy`、重启次数为 0、8080 已映射；容器内首次请求因 Host 校验返回 400，需按生产允许域名补充 Host 头继续验证。
+
+## ERR-351：容器内健康探针未携带生产允许的 Host 头
+
+- 日期：2026-11-13
+- 现象：容器状态 healthy，但通过 Python `urllib` 请求 `http://127.0.0.1:8080/healthz` 返回 HTTP 400。
+- 根因：生产配置启用了 Django `ALLOWED_HOSTS` 校验；容器内探针默认发送 `Host: 127.0.0.1:8080`，该地址不在允许列表。请求已经到达 Gunicorn，400 不能判定应用未启动。
+- 修复：容器内探针显式发送部署时配置的正式 Host 头，再以状态码和响应正文验收。
+- 验证：补充 `Host: 203.205.95.98` 后，容器内部 `/healthz` 返回 200 和 `{"status": "ok"}`。
+
+## ERR-352：组合 Shell 枚举容器 `/proc` 时引号嵌套破坏循环
+
+- 日期：2026-11-13
+- 现象：容器内健康检查已经返回 200，但随后用于枚举 `/proc/*/cmdline` 的 `sh -c` 返回 `Syntax error: end of file unexpected (expecting "done")`。
+- 根因：本地 Shell、SSH 远端 Shell 与容器 `sh -c` 三层引号嵌套导致循环文本被截断；该辅助命令与健康检查相互独立。
+- 修复：停止继续拼接多层 Shell 循环，改用宿主机 `docker top <真实容器名>` 查看容器进程。
+- 验证：`docker top` 确认启动脚本、Gunicorn 主进程、3 个 Gunicorn worker 和 Celery worker 均在运行；后续 Django check、数据库、Redis 及三个页面探针全部通过。
+
+## ERR-353：Shadowrocket 配置页重绘后复用旧辅助功能索引
+
+- 日期：2026-11-13
+- 现象：进入 `default.conf` 详情后点击“规则”时，Orca 返回 `element_not_found`，提示元素在上次快照后已变化。
+- 根因：原生应用页面异步重绘后继续使用了动作返回快照中的短期元素索引；该索引已经失效。
+- 修复：每次页面导航或重绘后重新执行 `get-app-state`，仅使用最新树中的元素索引，不重复盲点。
+- 验证：待刷新状态后重新进入“规则”页面。
+
+## ERR-354：Shadowrocket 选择器以新窗口呈现导致原窗口失焦
+
+- 日期：2026-11-13
+- 现象：打开规则类型选择器后，点击 `IP-CIDR` 时 Orca 返回 `window_not_focused`，报告目标窗口 216 已不是前台接收窗口，当前窗口变为 14583。
+- 根因：Shadowrocket 将类型选择列表作为独立原生窗口呈现；继续对旧窗口执行坐标点击会被安全检查阻止。
+- 修复：通过 `list-windows` 重新识别当前选择器窗口，固定新的 `window-id` 获取状态并选择目标项。
+- 验证：待在新窗口中完成 `IP-CIDR` 选择。
+
+## ERR-355：业务容器重建后过早要求健康状态完成
+
+- 日期：2026-11-13
+- 现象：把宿主机端口改为 8081 并重建业务容器后，仅轮询约 20 秒即强制要求 `healthy`，容器仍为 `health: starting`，命令因 `set -e` 提前退出，8081 后续探针未执行。
+- 根因：生产健康检查存在启动周期；`starting` 表示尚未完成首次成功探测，不能直接判为应用失败。
+- 修复：先读取容器健康检查配置、健康日志和应用日志，再按配置允许的启动时间继续轮询；只有进入 unhealthy 或超时且日志异常才判失败。
+- 验证：健康状态随后进入 `healthy`；宿主机 8081 的 `/healthz`、`/admin/login`、`/chat/` 均返回 200，旧 8080 已无监听，其余四个服务持续 healthy 且未重建。
+
+## ERR-356：模型探针重复传入 `streaming` 参数
+
+- 日期：2026-11-13
+- 现象：通过项目 `get_model_()` 验证线上 Qwen3 时返回 `got multiple values for keyword argument 'streaming'`，探针在真正请求模型前退出。
+- 根因：`get_model_()` 内部已经固定向供应商传入 `streaming=True`，探针又显式传入 `streaming=False`，形成重复关键字参数。
+- 修复：调用项目封装时不再传递 `streaming`，只传模型专有参数；需要控制流式行为时直接使用返回实例支持的调用方式。
+- 验证：去掉重复参数后，Qwen3 生成、BGE-M3 1024 维向量、BGE-M3 精排和本地 Hash 384 维代码级探针均通过。
+
+## ERR-357：批量更新模型时重新加密 Ollama 凭证超过 RSA 单段长度
+
+- 日期：2026-11-13
+- 现象：线上 `model` 表已备份，事务更新脚本在把 Ollama `api_base` 改为容器服务名并重新调用 `rsa_long_encrypt()` 时抛出 `Plaintext is too long`。
+- 根因：当前凭证解密后的 JSON 长度超过该运行版本加密函数实际可处理的单段明文限制；不能因函数名包含 `long` 就假设任意长度都可重新加密。
+- 修复：跨供应商迁移先复制数据库中已经验证可用的 Ollama 密文凭证；需要规范化 `api_base` 时，将解密后的 JSON 以最多 60 个字符分块重新加密，并在保存前逐条解密回读比较，避免多字节文本超过 RSA 单段字节上限。
+- 验证：异常在 `transaction.atomic()` 内向外抛出，核对确认整批数据库修改已回滚；调整后 10 条 Ollama 凭证均成功规范为 `http://ollama:11434`，全部模型真实校验通过且未输出凭证内容。
+
+## ERR-358：把本地 Hash 向量名称合法误当成生产运行时可用
+
+- 日期：2026-11-13
+- 现象：模型字段更新成功后进行逐条真实校验，`model_local_provider` 的向量配置尝试访问 `http://127.0.0.1:11636/admin/api/model/validate` 并被拒绝连接。
+- 根因：生产 Compose 显式设置 `JB_START_LOCAL_MODEL=false`，业务容器没有启动 11636 本地向量服务；此前直接实例化 `LocalHashEmbedding` 的代码级探针绕开了数据库凭证实际选择的 Web 适配器，不能代表线上记录可用。
+- 修复：线上向量模型改用已安装并真实验证的 Ollama `bge-m3`；切换前核对现有向量存储和项目重建入口，切换后对关联知识库重新向量化，避免 384/1024 维混用。
+- 验证：4 条向量模型记录已迁移到 Ollama BGE-M3，10 条数据库模型均通过实际供应商凭证校验；513 条知识库向量全部重建为 1024 维，营销知识库真实检索返回 5 条结果。
+
+## ERR-359：容器内执行 Celery inspect 时使用了错误工作目录
+
+- 日期：2026-11-13
+- 现象：知识库向量重建期间执行 `celery -A ops inspect active`，Celery 返回 `The module ops was not found`。
+- 根因：`docker exec` 使用镜像默认工作目录 `/opt/jb-agent-app`，而 Django/Celery 应用包位于 `/opt/jb-agent-app/apps`；运行中的启动脚本已经切换目录，但临时 inspect 命令没有。
+- 修复：通过 `docker exec -w /opt/jb-agent-app/apps` 执行 Celery inspect，或显式设置对应 Python 路径。
+- 验证：在正确工作目录读取到重建期间的活动任务和空等待队列；任务完成后 active/reserved 均为空。
+
+## ERR-360：SSH 多层引号导致 Django 只读查询未执行
+
+- 日期：2026-11-13
+- 现象：通过本地 zsh、SSH 远端 Shell 和容器 `sh -lc` 三层嵌套 heredoc 执行模型清单查询时，本地 zsh 报 `unmatched '`，命令在建立 SSH 连接前即终止。
+- 根因：把包含 Python heredoc 的脚本继续嵌入 SSH 单引号命令，多层引号边界已无法可靠维护。
+- 修复：中等长度以上的远端 Django 程序改为本地独立临时脚本，先用 `py_compile` 验证，再复制到业务容器并通过 `manage.py shell < script.py` 执行。
+- 验证：临时脚本通过 `py_compile`，复制到业务容器后成功读取 10 条模型记录、3 个实际工作空间和 0 条 STT 记录，执行后已删除服务器及容器临时文件。
+
+## ERR-361：本地临时编译产物清理命令被安全策略拒绝
+
+- 日期：2026-11-13
+- 现象：完成 SenseVoice 配置后，尝试使用包含通配符的 `rm -f` 清理两个 `py_compile` 产生的 `.pyc` 文件，命令在本地被安全策略拒绝，后续 `git status` 与 `git diff` 也因整个组合命令中止。
+- 根因：已知道两个精确文件名，仍使用了通配符删除形式，扩大了命令表面范围。
+- 修复：先用 `find` 只读列出实际文件，再对两个已解析的精确路径分别调用 `unlink`，不使用通配符。
+- 验证：两个精确 `.pyc` 路径已分别删除，`find output/qa -name '*online*'` 无输出，相关文档通过 `git diff --check`。
+
+## ERR-362：当前开发机 Shell 环境不包含 curl
+
+- 日期：2026-11-19
+- 现象：从开发机绕过代理验证服务器 `8081` 公网入口时，zsh 返回 `command not found: curl`，三个 HTTP 请求均未发出。
+- 根因：当前 Codex 本地执行环境的 `PATH` 中没有 `curl`，不能沿用服务器内已安装 `curl` 的假设。
+- 修复：改用项目虚拟环境 Python 标准库 `urllib` 发起独立 HTTP 请求，仍显式设置连接超时，不修改本地软件环境。
+- 验证：使用禁用环境代理的 `urllib` 重新从开发机请求公网 `8081`，`/healthz`、`/admin/login` 和 `/chat/` 均返回 HTTP 200。
+
+## ERR-363：取消知识库任务后使用了不存在的问题表外键
+
+- 日期：2026-11-19
+- 现象：收口线上文档问题生成任务后，只读校验命令调用 `Problem.objects.filter(document_id=...)`，Django 报 `Cannot resolve keyword 'document_id' into field`。
+- 根因：`Problem` 与文档不是直接外键关系，问题通过 `ProblemParagraphMapping` 关联到 `Paragraph`，再由段落关联文档。
+- 修复：改用问题—段落映射关系统计指定文档的问题，并保持统计命令只读。
+- 验证：通过 `ProblemParagraphMapping.document_id` 重新核对，该文档保留 104 条问题段落映射、84 个去重问题；任务文档为 `REVOKED`，13 个未完成段落为 `REVOKED`，2 个已完成段落保持 `SUCCESS`。
+
+## ERR-364：Ollama 模型停止指令无法中断已卡住的 CPU 推理
+
+- 日期：2026-11-19
+- 现象：执行 `ollama stop qwen3:4b-instruct-2507-q4_K_M` 后模型长时间显示 `Stopping...`，Qwen runner 仍占用约 5 个 CPU 核，阻塞的 Celery 任务也没有返回；向 runner 发送 `SIGTERM` 后仍未退出。
+- 根因：`ollama stop` 对已在执行的生成请求只进入等待卸载，不保证立即终止已卡住的 `llama-server` 子进程；当前 runner 对普通终止信号也未及时响应。
+- 修复：先在业务库把文档和未完成段落标记为取消，再撤销 Celery 任务；通过 `/proc/<pid>/cmdline` 的模型 blob 哈希与 Ollama manifest 精确匹配 Qwen runner，最后仅对该子进程发送 `SIGKILL`，不重启 Ollama 容器。
+- 验证：Qwen runner 退出后 Ollama CPU 从约 1000% 降至 0%，Celery active/reserved 均为空；DeepSeek 仅驻留内存且无 CPU 计算，业务容器和 Ollama 容器均保持 healthy，公网 `8081` 的 `/healthz` 与 `/admin/login` 均返回 HTTP 200。
+
+## ERR-365：依赖渠道检索使用了无匹配的 zsh 通配符
+
+- 日期：2026-11-23
+- 现象：检查 Python 依赖安装方式时，命令直接传入 `requirements*.txt`，zsh 因仓库内没有匹配文件而报 `no matches found`，后续检索未执行。
+- 根因：未先确认可选依赖文件是否存在，违反了项目中“可选路径先用 `rg --files`/`find` 确认”的命令约束。
+- 修复：改用 `rg --files -g ...` 生成已存在文件清单，再对明确路径读取；全局文本检索使用 `rg --glob` 排除产物目录，不再把可能无匹配的裸通配符交给 zsh。
+- 验证：成功读取 `pyproject.toml`、`docker/Dockerfile.app` 和 `docker/Dockerfile.funasr`，确认业务后端通过 `uv pip`、FunASR 镜像通过 `pip`、前端通过 `pnpm` 安装依赖。
+
+## ERR-366：ripgrep 模式误用字面换行转义
+
+- 日期：2026-11-23
+- 现象：检索后端流式帧协议时，`rg` 报错 `the literal "\\n" is not allowed in a regex`，该次检索未执行。
+- 根因：在普通 ripgrep 正则中直接写入了 `\\n\\n`，但未启用多行模式；本次目标并不需要跨行匹配。
+- 修复：将检索拆为 `StreamingHttpResponse`、`text/event-stream`、`is_end` 等不含换行的独立关键词。
+- 验证：改用独立关键词后成功定位服务端流式响应与帧生成代码。
+
+## ERR-367：Codex 内置浏览器客户端缺少 arm64 本地构建
+
+- 日期：2026-11-27
+- 现象：为复现线上“我的保险”智能体无法回复问题时，浏览器客户端启动失败，报告 `classic-level` 没有 Darwin arm64 / Node 24 ABI 137 的本地构建。
+- 根因：浏览器技能随带的 `classic-level` 依赖与当前 macOS arm64 及 Node ABI 不匹配，属于工具运行时问题，与业务项目无关。
+- 修复：本次诊断改用可用的内置浏览器控制通道，不修改项目依赖或全局 Node 环境。
+- 验证：改用可用的 Chrome 浏览器控制通道后，成功读取线上对话端和管理端调试预览，两处均复现上游模型 `403 insufficient_quota`。
